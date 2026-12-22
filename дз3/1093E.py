@@ -1,125 +1,72 @@
 import sys
-from array import array
-from bisect import bisect_left, bisect_right, insort
 
-
-class KDTree:
-    def __init__(self, positions):
-        self.n = len(positions) - 1
-        # Делим область пополам по очереди по x и по y.
-        # Выбираем число листьев так, чтобы в среднем в листе было до 12 точек.
-        self.limit = 1
-        while self.limit * 12 < self.n:
-            self.limit *= 2
-
-        self.middle = [0] * self.limit
-        self.left_values = [[] for _ in range(self.limit)]
-        self.leaves = [[] for _ in range(self.limit)]
-        self.build(1, 1, self.n, 1, self.n)
-        for x in range(1, self.n + 1):
-            self.change(x, positions[x], "build")
-        for i, values in enumerate(self.left_values):
-            values.sort()
-            # Большие списки компактнее хранить в массиве целых чисел.
-            if len(values) > 1024:
-                self.left_values[i] = array("I", values)
-
-    def build(self, node, x1, x2, y1, y2):
-        if node >= self.limit:
-            return
-        mid = (x1 + x2) // 2
-        self.middle[node] = mid
-        # При переходе на следующий уровень меняем оси местами.
-        self.build(2 * node, y1, y2, x1, mid)
-        self.build(2 * node + 1, y1, y2, mid + 1, x2)
-
-    def change(self, x, y, action, node=1):
-        while node < self.limit:
-            if x <= self.middle[node]:
-                # В левой половине храним вторые координаты по порядку.
-                values = self.left_values[node]
-                if action == "build":
-                    values.append(y)
-                elif action == "add":
-                    insort(values, y)
-                else:
-                    values.pop(bisect_left(values, y))
-                node = 2 * node
-            else:
-                node = 2 * node + 1
-            x, y = y, x
-
-        leaf = self.leaves[node - self.limit]
-        if action == "remove":
-            leaf.remove((x, y))
-        else:
-            leaf.append((x, y))
-
-    def swap(self, x1, y1, x2, y2):
-        # Пока обе точки в одной половине, набор координат не меняется.
-        node = 1
-        while node < self.limit:
-            mid = self.middle[node]
-            if (x1 <= mid) != (x2 <= mid):
-                break
-            node = 2 * node + (x1 > mid)
-            x1, y1 = y1, x1
-            x2, y2 = y2, x2
-
-        self.change(x1, y1, "remove", node)
-        self.change(x2, y2, "remove", node)
-        self.change(x1, y2, "add", node)
-        self.change(x2, y1, "add", node)
-
-    def prefix(self, x, y):
-        # Считаем точки в прямоугольнике от (1, 1) до (x, y).
-        if x == 0 or y == 0:
-            return 0
-        # В каждой строке и каждом столбце ровно одна точка.
-        if x == self.n or y == self.n:
-            return min(x, y)
-
-        node = 1
-        count = 0
-        while node < self.limit:
-            if x <= self.middle[node]:
-                node = 2 * node
-            else:
-                # Левая часть целиком подходит по x, проверяем только y.
-                count += bisect_right(self.left_values[node], y)
-                node = 2 * node + 1
-            x, y = y, x
-
-        for a, b in self.leaves[node - self.limit]:
-            if a <= x and b <= y:
-                count += 1
-        return count
+BLOCK = 256
 
 
 def main():
     read = sys.stdin.buffer.readline
     n, m = map(int, read().split())
-    a = list(map(int, read().split()))
-    b = list(map(int, read().split()))
-
     pos_a = [0] * (n + 1)
-    for i, value in enumerate(a, 1):
+    for i, value in enumerate(map(int, read().split())):
         pos_a[value] = i
 
-    # Точка (i, pos[i]) задаёт позиции одного числа в b и в a.
-    pos = [0] + [pos_a[value] for value in b]
-    tree = KDTree(pos)
+    # p[i] — позиция в a элемента b[i], inv — обратная перестановка.
+    p = [pos_a[v] for v in map(int, read().split())]
+    inv = [0] * n
+    size = (n + BLOCK - 1) // BLOCK
+    # pref[x][y] — сколько элементов блока x в b стоят в a до y * BLOCK.
+    pref = [[0] * (size + 1) for _ in range(size)]
+    for i, v in enumerate(p):
+        inv[v] = i
+        pref[i // BLOCK][v // BLOCK + 1] += 1
+    for row in pref:
+        for j in range(size):
+            row[j + 1] += row[j]
+
+    answers = []
     for _ in range(m):
-        query = list(map(int, read().split()))
-        if query[0] == 1:
-            _, la, ra, lb, rb = query
-            answer = (tree.prefix(rb, ra) - tree.prefix(lb - 1, ra)
-                      - tree.prefix(rb, la - 1) + tree.prefix(lb - 1, la - 1))
-            print(answer)
-        else:
-            _, i, j = query
-            tree.swap(i, pos[i], j, pos[j])
-            pos[i], pos[j] = pos[j], pos[i]
+        q = list(map(int, read().split()))
+        if q[0] == 2:
+            i, j = q[1] - 1, q[2] - 1
+            u, v = p[i], p[j]
+            x, y = i // BLOCK, j // BLOCK
+            if x != y:
+                # Меняются только границы между позициями u и v.
+                if u > v:
+                    x, y = y, x
+                left, right = pref[x], pref[y]
+                for k in range(min(u, v) // BLOCK + 1, max(u, v) // BLOCK + 1):
+                    left[k] -= 1
+                    right[k] += 1
+            p[i], p[j] = v, u
+            inv[u], inv[v] = j, i
+            continue
+
+        # Отрезки с нуля, правые границы не включаются.
+        la, ra, lb, rb = q[1] - 1, q[2], q[3] - 1, q[4]
+        count = 0
+        # Сначала учитываем неполные блоки b.
+        while lb < rb and lb % BLOCK:
+            count += int(la <= p[lb] < ra)
+            lb += 1
+        while lb < rb and rb % BLOCK:
+            rb -= 1
+            count += int(la <= p[rb] < ra)
+        if lb < rb:
+            # Для оставшейся части b проверяем края a через inv.
+            while la < ra and la % BLOCK:
+                count += int(lb <= inv[la] < rb)
+                la += 1
+            while la < ra and ra % BLOCK:
+                ra -= 1
+                count += int(lb <= inv[ra] < rb)
+            if la < ra:
+                start, end = la // BLOCK, ra // BLOCK
+                for x in range(lb // BLOCK, rb // BLOCK):
+                    row = pref[x]
+                    count += row[end] - row[start]
+        answers.append(str(count))
+    sys.stdout.write("\n".join(answers) + "\n")
 
 
 if __name__ == "__main__":
